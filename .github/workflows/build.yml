@@ -1,0 +1,37 @@
+name: Build debug APK
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unpack project zip
+        run: |
+          Z=$(ls phonecare*.zip 2>/dev/null | head -1)
+          if [ -n "$Z" ] && [ ! -d app ]; then
+            mkdir /tmp/pc
+            unzip -q "$Z" -d /tmp/pc
+            rsync -a --exclude='.github' /tmp/pc/phonecare/ ./
+            rm "$Z"
+            git config user.name github-actions
+            git config user.email actions@github.com
+            git add -A
+            git commit -m "Unpack project"
+            git push
+          fi
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.7"
+      - run: gradle :app:assembleDebug --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: phonecare-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
