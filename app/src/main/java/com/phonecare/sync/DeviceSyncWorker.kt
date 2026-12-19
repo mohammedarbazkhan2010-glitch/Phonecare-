@@ -40,7 +40,6 @@ class DeviceSyncWorker(
             )
 
             val db = FirebaseFirestore.getInstance()
-            // Write to subcollection: devices/{uid}/phones/{deviceId}
             db.collection("devices")
                 .document(user.uid)
                 .collection("phones")
