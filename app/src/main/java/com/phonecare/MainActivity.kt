@@ -19,17 +19,18 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.google.firebase.auth.FirebaseAuth
-import com.phonecare.permissions.PermissionManager
-import com.phonecare.sync.BootReceiver
-import com.phonecare.sync.MonitoringService
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.tasks.await
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.FirebaseFirestore
+import com.phonecare.permissions.PermissionManager
+import com.phonecare.sync.BootReceiver
 import com.phonecare.sync.DeviceSyncWorker
+import com.phonecare.sync.MonitoringService
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
 
@@ -109,17 +110,20 @@ class MainActivity : ComponentActivity() {
                                 ) {
                                     Button(
                                         onClick = {
-                                            if (busy) return@Button
-                                            busy = true
-                                            statusMsg = "Signing in..."
-                                            scope.launch {
-                                                try {
-                                                    auth.signInWithEmailAndPassword(email.trim(), password).await()
-                                                    user = auth.currentUser
-                                                    statusMsg = "Signed in ✅"
-                                                } catch (e: Exception) {
-                                                    statusMsg = "Sign in failed: ${e.message}"
-                                                } finally { busy = false }
+                                            if (!busy) {
+                                                busy = true
+                                                statusMsg = "Signing in..."
+                                                scope.launch {
+                                                    try {
+                                                        auth.signInWithEmailAndPassword(email.trim(), password).await()
+                                                        user = auth.currentUser
+                                                        statusMsg = "Signed in ✅"
+                                                    } catch (e: Exception) {
+                                                        statusMsg = "Sign in failed: ${e.message}"
+                                                    } finally {
+                                                        busy = false
+                                                    }
+                                                }
                                             }
                                         },
                                         modifier = Modifier.weight(1f)
@@ -127,17 +131,20 @@ class MainActivity : ComponentActivity() {
 
                                     OutlinedButton(
                                         onClick = {
-                                            if (busy) return@Button
-                                            busy = true
-                                            statusMsg = "Creating account..."
-                                            scope.launch {
-                                                try {
-                                                    auth.createUserWithEmailAndPassword(email.trim(), password).await()
-                                                    user = auth.currentUser
-                                                    statusMsg = "Account created ✅"
-                                                } catch (e: Exception) {
-                                                    statusMsg = "Sign up failed: ${e.message}"
-                                                } finally { busy = false }
+                                            if (!busy) {
+                                                busy = true
+                                                statusMsg = "Creating account..."
+                                                scope.launch {
+                                                    try {
+                                                        auth.createUserWithEmailAndPassword(email.trim(), password).await()
+                                                        user = auth.currentUser
+                                                        statusMsg = "Account created ✅"
+                                                    } catch (e: Exception) {
+                                                        statusMsg = "Sign up failed: ${e.message}"
+                                                    } finally {
+                                                        busy = false
+                                                    }
+                                                }
                                             }
                                         },
                                         modifier = Modifier.weight(1f)
@@ -145,7 +152,7 @@ class MainActivity : ComponentActivity() {
                                 }
                             } else {
                                 InfoRow("Email", user?.email ?: "")
-                                InfoRow("UID", user?.uid?.take(10) + "...")
+                                InfoRow("UID", (user?.uid ?: "").take(10) + "...")
                                 Spacer(Modifier.height(8.dp))
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -153,40 +160,46 @@ class MainActivity : ComponentActivity() {
                                 ) {
                                     Button(
                                         onClick = {
-                                            if (busy) return@Button
-                                            busy = true
-                                            statusMsg = "Syncing to Firestore..."
-                                            scope.launch {
-                                                try {
-                                                    val req = OneTimeWorkRequestBuilder<DeviceSyncWorker>().build()
-                                                    WorkManager.getInstance(this@MainActivity).enqueue(req)
-                                                    withContext(Dispatchers.IO) {
-                                                        // Also immediate sync for instant feedback
-                                                        val snap = DeviceInfo.getSnapshot(this@MainActivity)
-                                                        val doc = mapOf(
-                                                            "ownerUid" to user!!.uid,
-                                                            "model" to snap.model,
-                                                            "androidVersion" to snap.androidVersion,
-                                                            "batteryPercent" to snap.batteryPercent,
-                                                            "charging" to snap.charging,
-                                                            "ramUsedMb" to snap.ramUsedMb,
-                                                            "ramTotalMb" to snap.ramTotalMb,
-                                                            "storageUsedGb" to snap.storageUsedGb,
-                                                            "storageTotalGb" to snap.storageTotalGb,
-                                                            "networkConnected" to snap.networkConnected,
-                                                            "lastSync" to System.currentTimeMillis()
-                                                        )
-                                                        com.google.firebase.firestore.FirebaseFirestore.getInstance()
-                                                            .collection("devices")
-                                                            .document(user!!.uid)
-                                                            .set(doc)
-                                                            .await()
+                                            if (!busy) {
+                                                busy = true
+                                                statusMsg = "Syncing to Firestore..."
+                                                val currentUser = user
+                                                scope.launch {
+                                                    try {
+                                                        if (currentUser != null) {
+                                                            val req = OneTimeWorkRequestBuilder<DeviceSyncWorker>().build()
+                                                            WorkManager.getInstance(this@MainActivity).enqueue(req)
+
+                                                            withContext(Dispatchers.IO) {
+                                                                val snap = DeviceInfo.getSnapshot(this@MainActivity)
+                                                                val doc = mapOf(
+                                                                    "ownerUid" to currentUser.uid,
+                                                                    "model" to snap.model,
+                                                                    "androidVersion" to snap.androidVersion,
+                                                                    "batteryPercent" to snap.batteryPercent,
+                                                                    "charging" to snap.charging,
+                                                                    "ramUsedMb" to snap.ramUsedMb,
+                                                                    "ramTotalMb" to snap.ramTotalMb,
+                                                                    "storageUsedGb" to snap.storageUsedGb,
+                                                                    "storageTotalGb" to snap.storageTotalGb,
+                                                                    "networkConnected" to snap.networkConnected,
+                                                                    "lastSync" to System.currentTimeMillis()
+                                                                )
+                                                                FirebaseFirestore.getInstance()
+                                                                    .collection("devices")
+                                                                    .document(currentUser.uid)
+                                                                    .set(doc)
+                                                                    .await()
+                                                            }
+                                                            lastSync = System.currentTimeMillis()
+                                                            statusMsg = "Synced to Firestore ✅"
+                                                        }
+                                                    } catch (e: Exception) {
+                                                        statusMsg = "Sync failed: ${e.message}"
+                                                    } finally {
+                                                        busy = false
                                                     }
-                                                    lastSync = System.currentTimeMillis()
-                                                    statusMsg = "Synced to Firestore ✅"
-                                                } catch (e: Exception) {
-                                                    statusMsg = "Sync failed: ${e.message}"
-                                                } finally { busy = false }
+                                                }
                                             }
                                         },
                                         modifier = Modifier.weight(1f)
@@ -216,7 +229,13 @@ class MainActivity : ComponentActivity() {
                             InfoRow("RAM", "${snapshot.ramUsedMb} MB / ${snapshot.ramTotalMb} MB")
                             InfoRow("Storage", String.format("%.1f GB / %.1f GB", snapshot.storageUsedGb, snapshot.storageTotalGb))
                             InfoRow("Network", if (snapshot.networkConnected) "Connected ✅" else "Offline ❌")
-                            InfoRow("Last sync", lastSync?.let { java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.getDefault()).format(java.util.Date(it)) } ?: "Never (tap Sync Now)")
+                            InfoRow(
+                                "Last sync",
+                                lastSync?.let {
+                                    java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.getDefault())
+                                        .format(java.util.Date(it))
+                                } ?: "Never (tap Sync Now)"
+                            )
                         }
 
                         // Permissions Card
