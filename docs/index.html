@@ -76,7 +76,6 @@
     border: 1px solid var(--border);
     color: var(--accent);
   }
-  .btn-row { display: flex; gap: 8px; }
   .status { color: var(--muted); font-size: 12px; margin-top: 8px; }
   .bar-bg {
     background: #0a1220;
@@ -110,7 +109,7 @@
     <h2>Owner Sign In</h2>
     <input id="email" type="email" placeholder="Email" />
     <input id="password" type="password" placeholder="Password" />
-    <button onclick="signIn()">Sign In</button>
+    <button onclick="window.signIn()">Sign In</button>
     <p class="status" id="loginStatus"></p>
   </div>
 
@@ -141,7 +140,7 @@
       <h2>Account</h2>
       <div class="row"><span class="label">Email</span><span class="value" id="u_email">—</span></div>
       <div class="row"><span class="label">UID</span><span class="value" id="u_uid">—</span></div>
-      <button class="secondary" style="margin-top:10px" onclick="signOut()">Sign Out</button>
+      <button class="secondary" style="margin-top:10px" onclick="window.signOut()">Sign Out</button>
     </div>
   </div>
 </div>
@@ -161,19 +160,21 @@
     getDoc
   } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 
-  // ⚠️ PASTE YOUR FIREBASE WEB CONFIG HERE
   const firebaseConfig = {
-    apiKey: "PASTE_API_KEY",
-    authDomain: "PASTE_AUTH_DOMAIN",
-    projectId: "phone-care",
-    storageBucket: "PASTE_STORAGE_BUCKET",
-    messagingSenderId: "PASTE_SENDER_ID",
-    appId: "PASTE_APP_ID"
+    apiKey: "AIzaSyClwOq1Ml6z77Rkmc2rgPPdHciGAVMK7RA",
+    authDomain: "phone-803ac.firebaseapp.com",
+    projectId: "phone-803ac",
+    storageBucket: "phone-803ac.firebasestorage.app",
+    messagingSenderId: "425554241473",
+    appId: "1:425554241473:web:8fcd908301ddf4e9ef3140",
+    measurementId: "G-PQZ96MRRRR"
   };
 
   const app = initializeApp(firebaseConfig);
   const auth = getAuth(app);
   const db = getFirestore(app);
+
+  let refreshTimer = null;
 
   window.signIn = async function () {
     const email = document.getElementById("email").value.trim();
@@ -196,6 +197,11 @@
     const loginCard = document.getElementById("loginCard");
     const dashboard = document.getElementById("dashboard");
 
+    if (refreshTimer) {
+      clearInterval(refreshTimer);
+      refreshTimer = null;
+    }
+
     if (!user) {
       loginCard.classList.remove("hidden");
       dashboard.classList.add("hidden");
@@ -205,11 +211,11 @@
     loginCard.classList.add("hidden");
     dashboard.classList.remove("hidden");
 
-    document.getElementById("u_email").textContent = user.email;
+    document.getElementById("u_email").textContent = user.email || "—";
     document.getElementById("u_uid").textContent = user.uid.slice(0, 10) + "...";
 
     await loadDevice(user.uid);
-    setInterval(() => loadDevice(user.uid), 15000); // auto refresh every 15s
+    refreshTimer = setInterval(() => loadDevice(user.uid), 15000);
   });
 
   async function loadDevice(uid) {
