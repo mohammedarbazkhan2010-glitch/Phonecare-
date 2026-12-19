@@ -4,7 +4,6 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
-import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
@@ -13,14 +12,17 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import androidx.core.app.NotificationCompat
+import androidx.lifecycle.LifecycleService
 import com.phonecare.consent.ConsentStore
 import com.phonecare.consent.Scope
 
-class MediaSessionService : Service() {
+class MediaSessionService : LifecycleService() {
 
     private val handler = Handler(Looper.getMainLooper())
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        super.onStartCommand(intent, flags, startId)
+
         if (intent?.action == ACTION_STOP) {
             stopSession()
             return START_NOT_STICKY
@@ -44,10 +46,7 @@ class MediaSessionService : Service() {
         }
 
         if (scope == Scope.CAMERA_LIVE) {
-            val lifecycleOwner = this as? androidx.lifecycle.LifecycleOwner
-            if (lifecycleOwner != null) {
-                MediaSessionManager.startCamera(this, lifecycleOwner)
-            }
+            MediaSessionManager.startCamera(this, this)
         } else {
             MediaSessionManager.startMic()
         }
@@ -92,7 +91,10 @@ class MediaSessionService : Service() {
             .build()
     }
 
-    override fun onBind(intent: Intent?): IBinder? = null
+    override fun onBind(intent: Intent?): IBinder? {
+        super.onBind(intent)
+        return null
+    }
 
     companion object {
         const val ACTION_STOP = "com.phonecare.STOP_MEDIA"
