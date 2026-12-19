@@ -24,6 +24,8 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
+import com.phonecare.consent.Scope
+import com.phonecare.media.MediaSessionService
 import com.phonecare.permissions.PermissionManager
 import com.phonecare.sync.BootReceiver
 import com.phonecare.sync.DeviceSyncWorker
@@ -69,6 +71,72 @@ class MainActivity : ComponentActivity() {
                 var lastSync by remember { mutableStateOf<Long?>(null) }
                 val scope = rememberCoroutineScope()
 
+                var cameraGranted by remember { mutableStateOf(false) }
+                var micGranted by remember { mutableStateOf(false) }
+                var pendingRequest by remember { mutableStateOf<String?>(null) }
+
+                LaunchedEffect(user, deviceId) {
+                    val currentUser = user ?: return@LaunchedEffect
+                    val db = FirebaseFirestore.getInstance()
+                    val reqRef = db.collection("devices").document(currentUser.uid)
+                        .collection("requests").document(deviceId)
+                    val grantRef = db.collection("devices").document(currentUser.uid)
+                        .collection("grants").document(deviceId)
+
+                    val regReq = reqRef.addSnapshotListener { snap, _ ->
+                        if (snap != null && snap.exists()) {
+                            val status = snap.getString("status") ?: ""
+                            val reqScope = snap.getString("scope")
+                            if ((status == "pending" || status == "sent") && reqScope != null) {
+                                pendingRequest = reqScope
+                            }
+                        }
+                    }
+
+                    val regGrant = grantRef.addSnapshotListener { snap, _ ->
+                        if (snap != null && snap.exists()) {
+                            val revoked = snap.getBoolean("revoked") == true
+                            val perm = snap.getBoolean("permanent") == true
+                            cameraGranted = perm && !revoked && (snap.getBoolean("camera") == true)
+                            micGranted = perm && !revoked && (snap.getBoolean("mic") == true)
+                        } else {
+                            cameraGranted = false
+                            micGranted = false
+                        }
+                    }
+
+                    try {
+                        kotlinx.coroutines.awaitCancellation()
+                    } finally {
+                        regReq.remove()
+                        regGrant.remove()
+                    }
+                }
+
+                LaunchedEffect(pendingRequest, cameraGranted, micGranted, user) {
+                    val req = pendingRequest ?: return@LaunchedEffect
+                    val currentUser = user ?: return@LaunchedEffect
+
+                    val canStart = when (req) {
+                        "CAMERA_LIVE" -> cameraGranted
+                        "MIC_LIVE" -> micGranted
+                        else -> false
+                    }
+                    if (canStart) {
+                        val endAt = System.currentTimeMillis() + 5 * 60_000L
+                        val sc = if (req == "CAMERA_LIVE") Scope.CAMERA_LIVE else Scope.MIC_LIVE
+                        MediaSessionService.start(
+                            this@MainActivity, sc, endAt,
+                            currentUser.email ?: "owner"
+                        )
+                        FirebaseFirestore.getInstance()
+                            .collection("devices").document(currentUser.uid)
+                            .collection("requests").document(deviceId)
+                            .update("status", "approved")
+                        pendingRequest = null
+                    }
+                }
+
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -88,7 +156,6 @@ class MainActivity : ComponentActivity() {
                             fontWeight = FontWeight.Bold
                         )
 
-                        // Firebase Auth Card
                         DashboardCard(title = "Cloud Account (Firebase)") {
                             if (user == null) {
                                 OutlinedTextField(
@@ -126,9 +193,7 @@ class MainActivity : ComponentActivity() {
                                                         statusMsg = "Signed in ✅"
                                                     } catch (e: Exception) {
                                                         statusMsg = "Sign in failed: ${e.message}"
-                                                    } finally {
-                                                        busy = false
-                                                    }
+                                                    } finally { busy = false }
                                                 }
                                             }
                                         },
@@ -147,9 +212,7 @@ class MainActivity : ComponentActivity() {
                                                         statusMsg = "Account created ✅"
                                                     } catch (e: Exception) {
                                                         statusMsg = "Sign up failed: ${e.message}"
-                                                    } finally {
-                                                        busy = false
-                                                    }
+                                                    } finally { busy = false }
                                                 }
                                             }
                                         },
@@ -205,9 +268,7 @@ class MainActivity : ComponentActivity() {
                                                         }
                                                     } catch (e: Exception) {
                                                         statusMsg = "Sync failed: ${e.message}"
-                                                    } finally {
-                                                        busy = false
-                                                    }
+                                                    } finally { busy = false }
                                                 }
                                             }
                                         },
@@ -230,7 +291,89 @@ class MainActivity : ComponentActivity() {
                             }
                         }
 
-                        // Device Info Card
+                        val req = pendingRequest
+                        if (req != null) {
+                            DashboardCard(title = "Incoming Session Request") {
+                                Text("Owner requests: $req", color = Color.White)
+                                Spacer(Modifier.height(8.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Button(
+                                        onClick = {
+                                            val isCam = req == "CAMERA_LIVE"
+                                            val sc = if (isCam) Scope.CAMERA_LIVE else Scope.MIC_LIVE
+                                            val endAt = System.currentTimeMillis() + 5 * 60_000L
+                                            val currentUser = user
+                                            if (currentUser != null) {
+                                                FirebaseFirestore.getInstance()
+                                                    .collection("devices").document(currentUser.uid)
+                                                    .collection("requests").document(deviceId)
+                                                    .update("status", "approved")
+                                                FirebaseFirestore.getInstance()
+                                                    .collection("devices").document(currentUser.uid)
+                                                    .collection("grants").document(deviceId)
+                                                    .set(mapOf(
+                                                        "camera" to isCam,
+                                                        "mic" to !isCam,
+                                                        "permanent" to true,
+                                                        "revoked" to false,
+                                                        "ownerUid" to currentUser.uid
+                                                    ))
+                                            }
+                                            MediaSessionService.start(
+                                                this@MainActivity, sc, endAt,
+                                                currentUser?.email ?: "owner"
+                                            )
+                                            pendingRequest = null
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    ) { Text("Approve (Permanent)") }
+
+                                    OutlinedButton(
+                                        onClick = {
+                                            val currentUser = user
+                                            if (currentUser != null) {
+                                                FirebaseFirestore.getInstance()
+                                                    .collection("devices").document(currentUser.uid)
+                                                    .collection("requests").document(deviceId)
+                                                    .update("status", "denied")
+                                            }
+                                            pendingRequest = null
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    ) { Text("Deny") }
+                                }
+                            }
+                        }
+
+                        DashboardCard(title = "Standing Access (One-Time Approval)") {
+                            InfoRow("Camera Access", if (cameraGranted) "Granted (Permanent) ✅" else "Not granted ❌")
+                            InfoRow("Microphone Access", if (micGranted) "Granted (Permanent) ✅" else "Not granted ❌")
+                            Spacer(Modifier.height(8.dp))
+                            if (cameraGranted || micGranted) {
+                                OutlinedButton(
+                                    onClick = {
+                                        val currentUser = user
+                                        if (currentUser != null) {
+                                            FirebaseFirestore.getInstance()
+                                                .collection("devices").document(currentUser.uid)
+                                                .collection("grants").document(deviceId)
+                                                .update("revoked", true)
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) { Text("Revoke All Standing Access") }
+                            } else {
+                                Text(
+                                    "Approve once when owner requests Camera/Mic. No more prompts unless you revoke.",
+                                    color = Color(0xFFB0C4DE),
+                                    fontSize = 12.sp
+                                )
+                            }
+                        }
+
                         DashboardCard(title = "Device") {
                             InfoRow("Name", snapshot.model)
                             InfoRow("Device ID", deviceId.take(8) + "...")
@@ -248,7 +391,6 @@ class MainActivity : ComponentActivity() {
                             )
                         }
 
-                        // Permissions Card
                         DashboardCard(title = "Permissions (One-Time Setup)") {
                             val missing = PermissionManager.getMissingPermissions(this@MainActivity)
                             PermissionManager.requiredPermissions.forEach { item ->
@@ -278,7 +420,6 @@ class MainActivity : ComponentActivity() {
                             }
                         }
 
-                        // Background Monitoring Card
                         DashboardCard(title = "Background Monitoring") {
                             Text(
                                 "Foreground service shows a permanent notification. WorkManager syncs every 15 minutes and restores after reboot.",
