@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>PHONE CARE — Dashboard</title>
+<title>PHONE CARE — Multi-Device Dashboard</title>
 <style>
   :root {
     --bg: #070b14;
@@ -23,7 +23,7 @@
     min-height: 100vh;
     padding: 20px;
   }
-  .container { max-width: 480px; margin: 0 auto; }
+  .container { max-width: 520px; margin: 0 auto; }
   h1 {
     color: var(--accent);
     font-size: 26px;
@@ -98,6 +98,7 @@
   .pill-green { background: rgba(102,224,138,0.15); color: var(--green); }
   .pill-red { background: rgba(255,107,107,0.15); color: var(--red); }
   .hidden { display: none; }
+  .empty { color: var(--muted); font-size: 13px; text-align: center; padding: 12px; }
 </style>
 </head>
 <body>
@@ -116,36 +117,16 @@
   <!-- Dashboard -->
   <div id="dashboard" class="hidden">
     <div class="card">
-      <h2>Device</h2>
-      <div class="row"><span class="label">Name</span><span class="value" id="d_model">—</span></div>
-      <div class="row"><span class="label">System</span><span class="value" id="d_android">—</span></div>
-      <div class="row"><span class="label">Battery</span><span class="value" id="d_battery">—</span></div>
-      <div class="row"><span class="label">Network</span><span class="value" id="d_network">—</span></div>
-      <div class="row"><span class="label">Last sync</span><span class="value" id="d_sync">—</span></div>
-    </div>
-
-    <div class="card">
-      <h2>RAM Usage</h2>
-      <div class="row"><span class="label">Used / Total</span><span class="value" id="d_ram">—</span></div>
-      <div class="bar-bg"><div class="bar-fill" id="ram_bar" style="width:0%"></div></div>
-    </div>
-
-    <div class="card">
-      <h2>Storage</h2>
-      <div class="row"><span class="label">Used / Total</span><span class="value" id="d_storage">—</span></div>
-      <div class="bar-bg"><div class="bar-fill" id="storage_bar" style="width:0%"></div></div>
-    </div>
-
-    <div class="card">
       <h2>Account</h2>
       <div class="row"><span class="label">Email</span><span class="value" id="u_email">—</span></div>
       <div class="row"><span class="label">UID</span><span class="value" id="u_uid">—</span></div>
       <button class="secondary" style="margin-top:10px" onclick="window.signOut()">Sign Out</button>
     </div>
+
+    <div id="devicesContainer"></div>
   </div>
 </div>
 
-<!-- Firebase Web SDK -->
 <script type="module">
   import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
   import {
@@ -156,8 +137,8 @@
   } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
   import {
     getFirestore,
-    doc,
-    getDoc
+    collection,
+    getDocs
   } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 
   const firebaseConfig = {
@@ -214,44 +195,56 @@
     document.getElementById("u_email").textContent = user.email || "—";
     document.getElementById("u_uid").textContent = user.uid.slice(0, 10) + "...";
 
-    await loadDevice(user.uid);
-    refreshTimer = setInterval(() => loadDevice(user.uid), 15000);
+    await loadDevices(user.uid);
+    refreshTimer = setInterval(() => loadDevices(user.uid), 15000);
   });
 
-  async function loadDevice(uid) {
+  async function loadDevices(uid) {
+    const container = document.getElementById("devicesContainer");
     try {
-      const snap = await getDoc(doc(db, "devices", uid));
-      if (!snap.exists()) return;
-      const d = snap.data();
+      const snap = await getDocs(
+        collection(db, "devices", uid, "phones")
+      );
 
-      document.getElementById("d_model").textContent = d.model || "—";
-      document.getElementById("d_android").textContent = d.androidVersion || "—";
-
-      const bat = (d.batteryPercent ?? 0) + "%" + (d.charging ? " (Charging)" : "");
-      document.getElementById("d_battery").textContent = bat;
-
-      document.getElementById("d_network").innerHTML = d.networkConnected
-        ? '<span class="pill pill-green">Connected</span>'
-        : '<span class="pill pill-red">Offline</span>';
-
-      if (d.lastSync) {
-        document.getElementById("d_sync").textContent =
-          new Date(d.lastSync).toLocaleTimeString();
+      if (snap.empty) {
+        container.innerHTML = `<div class="card"><div class="empty">No phones registered yet.<br/>Sign in on the Android app and tap <b>Sync Now</b>.</div></div>`;
+        return;
       }
 
-      const ramPct = d.ramTotalMb ? Math.round((d.ramUsedMb / d.ramTotalMb) * 100) : 0;
-      document.getElementById("d_ram").textContent =
-        `${d.ramUsedMb ?? 0} MB / ${d.ramTotalMb ?? 0} MB (${ramPct}%)`;
-      document.getElementById("ram_bar").style.width = ramPct + "%";
+      container.innerHTML = "";
+      snap.forEach((docSnap) => {
+        const d = docSnap.data();
+        const ramPct = d.ramTotalMb ? Math.round((d.ramUsedMb / d.ramTotalMb) * 100) : 0;
+        const storPct = d.storageTotalGb
+          ? Math.round((d.storageUsedGb / d.storageTotalGb) * 100)
+          : 0;
+        const syncTime = d.lastSync ? new Date(d.lastSync).toLocaleTimeString() : "—";
+        const netHtml = d.networkConnected
+          ? '<span class="pill pill-green">Connected</span>'
+          : '<span class="pill pill-red">Offline</span>';
+        const bat = (d.batteryPercent ?? 0) + "%" + (d.charging ? " (Charging)" : "");
 
-      const storPct = d.storageTotalGb
-        ? Math.round((d.storageUsedGb / d.storageTotalGb) * 100)
-        : 0;
-      document.getElementById("d_storage").textContent =
-        `${(d.storageUsedGb ?? 0).toFixed(1)} GB / ${(d.storageTotalGb ?? 0).toFixed(1)} GB (${storPct}%)`;
-      document.getElementById("storage_bar").style.width = storPct + "%";
+        const card = document.createElement("div");
+        card.className = "card";
+        card.innerHTML = `
+          <h2>${d.model || "Unknown Device"}</h2>
+          <div class="row"><span class="label">Device ID</span><span class="value">${(d.deviceId || docSnap.id).slice(0,8)}...</span></div>
+          <div class="row"><span class="label">System</span><span class="value">${d.androidVersion || "—"}</span></div>
+          <div class="row"><span class="label">Battery</span><span class="value">${bat}</span></div>
+          <div class="row"><span class="label">Network</span><span class="value">${netHtml}</span></div>
+          <div class="row"><span class="label">Last sync</span><span class="value">${syncTime}</span></div>
+
+          <div class="row" style="margin-top:10px"><span class="label">RAM</span><span class="value">${d.ramUsedMb ?? 0} MB / ${d.ramTotalMb ?? 0} MB (${ramPct}%)</span></div>
+          <div class="bar-bg"><div class="bar-fill" style="width:${ramPct}%"></div></div>
+
+          <div class="row" style="margin-top:10px"><span class="label">Storage</span><span class="value">${(d.storageUsedGb ?? 0).toFixed(1)} GB / ${(d.storageTotalGb ?? 0).toFixed(1)} GB (${storPct}%)</span></div>
+          <div class="bar-bg"><div class="bar-fill" style="width:${storPct}%"></div></div>
+        `;
+        container.appendChild(card);
+      });
     } catch (e) {
-      console.error("loadDevice error:", e);
+      console.error("loadDevices error:", e);
+      container.innerHTML = `<div class="card"><div class="empty">Error loading devices: ${e.message}</div></div>`;
     }
   }
 </script>
