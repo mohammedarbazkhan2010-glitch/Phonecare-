@@ -1,62 +1,46 @@
 package com.phonecare.sync
 
 import android.content.Context
-import android.content.Intent
-import android.content.IntentFilter
-import android.net.ConnectivityManager
-import android.net.NetworkCapabilities
-import android.os.BatteryManager
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
-import com.phonecare.consent.ConsentStore
-import com.phonecare.consent.Scope
-import org.json.JSONObject
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.FirebaseFirestore
+import com.phonecare.DeviceInfo
+import kotlinx.coroutines.tasks.await
 
-/**
- * Periodic background sync (WorkManager, min 15 min). Only collects scopes the owner
- * has granted to at least one active controller. Payload is encrypted per controller
- * with E2EE before leaving the device (transport wiring is a TODO).
- */
-class DeviceSyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
+class DeviceSyncWorker(
+    ctx: Context,
+    params: WorkerParameters
+) : CoroutineWorker(ctx, params) {
 
     override suspend fun doWork(): Result {
-        val consent = ConsentStore(applicationContext)
-        val grants = consent.activeAccess()
-        if (grants.isEmpty()) return Result.success()   // nobody authorized: collect nothing
+        val user = FirebaseAuth.getInstance().currentUser ?: return Result.success()
 
-        for (pairingId in grants.map { it.pairingId }.distinct()) {
-            val payload = JSONObject()
-            if (consent.isAllowed(pairingId, Scope.BATTERY)) payload.put("battery", battery())
-            if (consent.isAllowed(pairingId, Scope.NETWORK)) payload.put("network", network())
-            // LOCATION: only with ACCESS_BACKGROUND_LOCATION granted and the sharing notification shown.
-            // TODO: location via FusedLocationProviderClient when Scope.LOCATION is allowed.
-            if (payload.length() > 0) {
-                // TODO: E2EE.encrypt(sessionKey, payload.toString().toByteArray(), aad) -> relay/FCM
-                consent.audit("SYNC sent ${payload.keys().asSequence().toList()} to $pairingId")
-            }
+        return try {
+            val snapshot = DeviceInfo.getSnapshot(applicationContext)
+            val doc = mapOf(
+                "ownerUid" to user.uid,
+                "model" to snapshot.model,
+                "androidVersion" to snapshot.androidVersion,
+                "batteryPercent" to snapshot.batteryPercent,
+                "charging" to snapshot.charging,
+                "ramUsedMb" to snapshot.ramUsedMb,
+                "ramTotalMb" to snapshot.ramTotalMb,
+                "storageUsedGb" to snapshot.storageUsedGb,
+                "storageTotalGb" to snapshot.storageTotalGb,
+                "networkConnected" to snapshot.networkConnected,
+                "lastSync" to System.currentTimeMillis()
+            )
+
+            FirebaseFirestore.getInstance()
+                .collection("devices")
+                .document(user.uid)
+                .set(doc)
+                .await()
+
+            Result.success()
+        } catch (e: Exception) {
+            Result.retry()
         }
-        return Result.success()
-    }
-
-    private fun battery(): JSONObject {
-        val i: Intent? = applicationContext.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-        val level = i?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
-        val scale = i?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
-        val status = i?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
-        val health = i?.getIntExtra(BatteryManager.EXTRA_HEALTH, -1) ?: -1
-        val plugged = i?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0
-        return JSONObject().put("pct", level * 100 / scale)
-            .put("charging", status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL)
-            .put("plugged", plugged).put("health", health)
-            .put("tempC", (i?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0) / 10.0)
-    }
-
-    private fun network(): JSONObject {
-        val cm = applicationContext.getSystemService(ConnectivityManager::class.java)
-        val caps = cm.getNetworkCapabilities(cm.activeNetwork)
-        return JSONObject()
-            .put("connected", caps != null)
-            .put("wifi", caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true)
-            .put("cellular", caps?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true)
     }
 }
