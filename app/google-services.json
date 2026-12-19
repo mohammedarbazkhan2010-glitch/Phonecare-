@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "425554241473",
+    "project_id": "phone-803ac",
+    "storage_bucket": "phone-803ac.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:425554241473:android:b894597d2195c2a7ef3140",
+        "android_client_info": {
+          "package_name": "com.phonecare"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBG7qBGLaFJLgC3VKEjfSocpTIeU7zVwQQ"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
