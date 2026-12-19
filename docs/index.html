@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>PHONE CARE — Dashboard</title>
+<style>
+  :root {
+    --bg: #070b14;
+    --card: #101a2e;
+    --accent: #4da3ff;
+    --text: #ffffff;
+    --muted: #8aa0bc;
+    --green: #66e08a;
+    --red: #ff6b6b;
+    --border: #1c2b45;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    min-height: 100vh;
+    padding: 20px;
+  }
+  .container { max-width: 480px; margin: 0 auto; }
+  h1 {
+    color: var(--accent);
+    font-size: 26px;
+    letter-spacing: 1px;
+    margin-bottom: 16px;
+  }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 16px;
+    margin-bottom: 14px;
+  }
+  .card h2 {
+    color: var(--accent);
+    font-size: 16px;
+    margin-bottom: 12px;
+  }
+  .row {
+    display: flex;
+    justify-content: space-between;
+    padding: 5px 0;
+    font-size: 14px;
+  }
+  .label { color: var(--muted); }
+  .value { font-weight: 600; text-align: right; }
+  input {
+    width: 100%;
+    padding: 12px;
+    margin-bottom: 10px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: #0a1220;
+    color: var(--text);
+    font-size: 14px;
+  }
+  button {
+    width: 100%;
+    padding: 12px;
+    border: none;
+    border-radius: 12px;
+    background: #5b5bd6;
+    color: white;
+    font-size: 15px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  button.secondary {
+    background: transparent;
+    border: 1px solid var(--border);
+    color: var(--accent);
+  }
+  .btn-row { display: flex; gap: 8px; }
+  .status { color: var(--muted); font-size: 12px; margin-top: 8px; }
+  .bar-bg {
+    background: #0a1220;
+    border-radius: 8px;
+    height: 10px;
+    overflow: hidden;
+    margin-top: 4px;
+  }
+  .bar-fill {
+    height: 100%;
+    background: var(--accent);
+    transition: width 0.4s ease;
+  }
+  .pill {
+    padding: 2px 10px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .pill-green { background: rgba(102,224,138,0.15); color: var(--green); }
+  .pill-red { background: rgba(255,107,107,0.15); color: var(--red); }
+  .hidden { display: none; }
+</style>
+</head>
+<body>
+<div class="container">
+  <h1>PHONE CARE</h1>
+
+  <!-- Login card -->
+  <div class="card" id="loginCard">
+    <h2>Owner Sign In</h2>
+    <input id="email" type="email" placeholder="Email" />
+    <input id="password" type="password" placeholder="Password" />
+    <button onclick="signIn()">Sign In</button>
+    <p class="status" id="loginStatus"></p>
+  </div>
+
+  <!-- Dashboard -->
+  <div id="dashboard" class="hidden">
+    <div class="card">
+      <h2>Device</h2>
+      <div class="row"><span class="label">Name</span><span class="value" id="d_model">—</span></div>
+      <div class="row"><span class="label">System</span><span class="value" id="d_android">—</span></div>
+      <div class="row"><span class="label">Battery</span><span class="value" id="d_battery">—</span></div>
+      <div class="row"><span class="label">Network</span><span class="value" id="d_network">—</span></div>
+      <div class="row"><span class="label">Last sync</span><span class="value" id="d_sync">—</span></div>
+    </div>
+
+    <div class="card">
+      <h2>RAM Usage</h2>
+      <div class="row"><span class="label">Used / Total</span><span class="value" id="d_ram">—</span></div>
+      <div class="bar-bg"><div class="bar-fill" id="ram_bar" style="width:0%"></div></div>
+    </div>
+
+    <div class="card">
+      <h2>Storage</h2>
+      <div class="row"><span class="label">Used / Total</span><span class="value" id="d_storage">—</span></div>
+      <div class="bar-bg"><div class="bar-fill" id="storage_bar" style="width:0%"></div></div>
+    </div>
+
+    <div class="card">
+      <h2>Account</h2>
+      <div class="row"><span class="label">Email</span><span class="value" id="u_email">—</span></div>
+      <div class="row"><span class="label">UID</span><span class="value" id="u_uid">—</span></div>
+      <button class="secondary" style="margin-top:10px" onclick="signOut()">Sign Out</button>
+    </div>
+  </div>
+</div>
+
+<!-- Firebase Web SDK -->
+<script type="module">
+  import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
+  import {
+    getAuth,
+    signInWithEmailAndPassword,
+    signOut as fbSignOut,
+    onAuthStateChanged
+  } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
+  import {
+    getFirestore,
+    doc,
+    getDoc
+  } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
+
+  // ⚠️ PASTE YOUR FIREBASE WEB CONFIG HERE
+  const firebaseConfig = {
+    apiKey: "PASTE_API_KEY",
+    authDomain: "PASTE_AUTH_DOMAIN",
+    projectId: "phone-care",
+    storageBucket: "PASTE_STORAGE_BUCKET",
+    messagingSenderId: "PASTE_SENDER_ID",
+    appId: "PASTE_APP_ID"
+  };
+
+  const app = initializeApp(firebaseConfig);
+  const auth = getAuth(app);
+  const db = getFirestore(app);
+
+  window.signIn = async function () {
+    const email = document.getElementById("email").value.trim();
+    const password = document.getElementById("password").value;
+    const status = document.getElementById("loginStatus");
+    status.textContent = "Signing in...";
+    try {
+      await signInWithEmailAndPassword(auth, email, password);
+      status.textContent = "";
+    } catch (e) {
+      status.textContent = "Sign in failed: " + e.message;
+    }
+  };
+
+  window.signOut = async function () {
+    await fbSignOut(auth);
+  };
+
+  onAuthStateChanged(auth, async (user) => {
+    const loginCard = document.getElementById("loginCard");
+    const dashboard = document.getElementById("dashboard");
+
+    if (!user) {
+      loginCard.classList.remove("hidden");
+      dashboard.classList.add("hidden");
+      return;
+    }
+
+    loginCard.classList.add("hidden");
+    dashboard.classList.remove("hidden");
+
+    document.getElementById("u_email").textContent = user.email;
+    document.getElementById("u_uid").textContent = user.uid.slice(0, 10) + "...";
+
+    await loadDevice(user.uid);
+    setInterval(() => loadDevice(user.uid), 15000); // auto refresh every 15s
+  });
+
+  async function loadDevice(uid) {
+    try {
+      const snap = await getDoc(doc(db, "devices", uid));
+      if (!snap.exists()) return;
+      const d = snap.data();
+
+      document.getElementById("d_model").textContent = d.model || "—";
+      document.getElementById("d_android").textContent = d.androidVersion || "—";
+
+      const bat = (d.batteryPercent ?? 0) + "%" + (d.charging ? " (Charging)" : "");
+      document.getElementById("d_battery").textContent = bat;
+
+      document.getElementById("d_network").innerHTML = d.networkConnected
+        ? '<span class="pill pill-green">Connected</span>'
+        : '<span class="pill pill-red">Offline</span>';
+
+      if (d.lastSync) {
+        document.getElementById("d_sync").textContent =
+          new Date(d.lastSync).toLocaleTimeString();
+      }
+
+      const ramPct = d.ramTotalMb ? Math.round((d.ramUsedMb / d.ramTotalMb) * 100) : 0;
+      document.getElementById("d_ram").textContent =
+        `${d.ramUsedMb ?? 0} MB / ${d.ramTotalMb ?? 0} MB (${ramPct}%)`;
+      document.getElementById("ram_bar").style.width = ramPct + "%";
+
+      const storPct = d.storageTotalGb
+        ? Math.round((d.storageUsedGb / d.storageTotalGb) * 100)
+        : 0;
+      document.getElementById("d_storage").textContent =
+        `${(d.storageUsedGb ?? 0).toFixed(1)} GB / ${(d.storageTotalGb ?? 0).toFixed(1)} GB (${storPct}%)`;
+      document.getElementById("storage_bar").style.width = storPct + "%";
+    } catch (e) {
+      console.error("loadDevice error:", e);
+    }
+  }
+</script>
+</body>
+</html>
