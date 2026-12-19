@@ -1,6 +1,7 @@
 package com.phonecare
 
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -46,6 +47,11 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
 
         BootReceiver.scheduleSync(this)
+
+        val deviceId = Settings.Secure.getString(
+            contentResolver,
+            Settings.Secure.ANDROID_ID
+        ) ?: "unknown_device"
 
         setContent {
             MaterialTheme {
@@ -173,6 +179,7 @@ class MainActivity : ComponentActivity() {
                                                             withContext(Dispatchers.IO) {
                                                                 val snap = DeviceInfo.getSnapshot(this@MainActivity)
                                                                 val doc = mapOf(
+                                                                    "deviceId" to deviceId,
                                                                     "ownerUid" to currentUser.uid,
                                                                     "model" to snap.model,
                                                                     "androidVersion" to snap.androidVersion,
@@ -188,6 +195,8 @@ class MainActivity : ComponentActivity() {
                                                                 FirebaseFirestore.getInstance()
                                                                     .collection("devices")
                                                                     .document(currentUser.uid)
+                                                                    .collection("phones")
+                                                                    .document(deviceId)
                                                                     .set(doc)
                                                                     .await()
                                                             }
@@ -224,6 +233,7 @@ class MainActivity : ComponentActivity() {
                         // Device Info Card
                         DashboardCard(title = "Device") {
                             InfoRow("Name", snapshot.model)
+                            InfoRow("Device ID", deviceId.take(8) + "...")
                             InfoRow("System", snapshot.androidVersion)
                             InfoRow("Battery", "${snapshot.batteryPercent}% ${if (snapshot.charging) "(Charging)" else ""}")
                             InfoRow("RAM", "${snapshot.ramUsedMb} MB / ${snapshot.ramTotalMb} MB")
