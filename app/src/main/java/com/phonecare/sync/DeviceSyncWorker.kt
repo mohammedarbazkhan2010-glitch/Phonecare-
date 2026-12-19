@@ -1,6 +1,7 @@
 package com.phonecare.sync
 
 import android.content.Context
+import android.provider.Settings
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.google.firebase.auth.FirebaseAuth
@@ -18,7 +19,13 @@ class DeviceSyncWorker(
 
         return try {
             val snapshot = DeviceInfo.getSnapshot(applicationContext)
+            val deviceId = Settings.Secure.getString(
+                applicationContext.contentResolver,
+                Settings.Secure.ANDROID_ID
+            ) ?: "unknown_device"
+
             val doc = mapOf(
+                "deviceId" to deviceId,
                 "ownerUid" to user.uid,
                 "model" to snapshot.model,
                 "androidVersion" to snapshot.androidVersion,
@@ -32,9 +39,12 @@ class DeviceSyncWorker(
                 "lastSync" to System.currentTimeMillis()
             )
 
-            FirebaseFirestore.getInstance()
-                .collection("devices")
+            val db = FirebaseFirestore.getInstance()
+            // Write to subcollection: devices/{uid}/phones/{deviceId}
+            db.collection("devices")
                 .document(user.uid)
+                .collection("phones")
+                .document(deviceId)
                 .set(doc)
                 .await()
 
