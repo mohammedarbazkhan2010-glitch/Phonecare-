@@ -9,7 +9,6 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.Handler
-import android.os.IBinder
 import android.os.Looper
 import androidx.core.app.NotificationCompat
 import androidx.lifecycle.LifecycleService
@@ -89,11 +88,6 @@ class MediaSessionService : LifecycleService() {
             .setOngoing(true)
             .addAction(0, "Stop", stop)
             .build()
-    }
-
-    override fun onBind(intent: Intent?): IBinder? {
-        super.onBind(intent)
-        return null
     }
 
     companion object {
