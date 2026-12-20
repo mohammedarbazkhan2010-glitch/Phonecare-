@@ -12,12 +12,14 @@ import android.os.Handler
 import android.os.Looper
 import androidx.core.app.NotificationCompat
 import androidx.lifecycle.LifecycleService
+import com.google.firebase.auth.FirebaseAuth
 import com.phonecare.consent.ConsentStore
 import com.phonecare.consent.Scope
 
 class MediaSessionService : LifecycleService() {
 
     private val handler = Handler(Looper.getMainLooper())
+    private var webRtcSession: WebRtcSession? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
@@ -31,6 +33,7 @@ class MediaSessionService : LifecycleService() {
         val scope = runCatching { Scope.valueOf(scopeName) }.getOrNull() ?: return stopAndExit()
         val endAt = intent.getLongExtra(EXTRA_END_AT, 0L)
         val who = intent.getStringExtra(EXTRA_WHO) ?: "owner"
+        val deviceId = intent.getStringExtra(EXTRA_DEVICE_ID) ?: return stopAndExit()
         val remaining = endAt - System.currentTimeMillis()
         if (remaining <= 0) return stopAndExit()
 
@@ -44,10 +47,17 @@ class MediaSessionService : LifecycleService() {
             startForeground(NOTIF_ID, notification(scope, who))
         }
 
-        if (scope == Scope.CAMERA_LIVE) {
-            MediaSessionManager.startCamera(this, this)
-        } else {
-            MediaSessionManager.startMic()
+        val uid = FirebaseAuth.getInstance().currentUser?.uid
+        if (uid != null) {
+            val isCamera = scope == Scope.CAMERA_LIVE
+            webRtcSession?.stop()
+            webRtcSession = WebRtcSession(
+                context = this,
+                uid = uid,
+                deviceId = deviceId,
+                isCamera = isCamera,
+                onEnded = { stopSession() }
+            ).also { it.start() }
         }
 
         ConsentStore(this).audit("MEDIA SESSION START ${scope.name} for $who")
@@ -56,6 +66,8 @@ class MediaSessionService : LifecycleService() {
     }
 
     private fun stopSession() {
+        webRtcSession?.stop()
+        webRtcSession = null
         MediaSessionManager.stopMic()
         MediaSessionManager.stopCamera()
         ConsentStore(this).audit("MEDIA SESSION END")
@@ -95,15 +107,17 @@ class MediaSessionService : LifecycleService() {
         const val EXTRA_SCOPE = "scope"
         const val EXTRA_END_AT = "endAt"
         const val EXTRA_WHO = "who"
+        const val EXTRA_DEVICE_ID = "deviceId"
         private const val CH = "media_session"
         private const val NOTIF_ID = 42
 
-        fun start(ctx: Context, scope: Scope, endAt: Long, who: String) {
+        fun start(ctx: Context, scope: Scope, endAt: Long, who: String, deviceId: String) {
             ctx.startForegroundService(
                 Intent(ctx, MediaSessionService::class.java)
                     .putExtra(EXTRA_SCOPE, scope.name)
                     .putExtra(EXTRA_END_AT, endAt)
                     .putExtra(EXTRA_WHO, who)
+                    .putExtra(EXTRA_DEVICE_ID, deviceId)
             )
         }
 
