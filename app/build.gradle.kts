@@ -14,7 +14,7 @@ android {
         minSdk = 31
         targetSdk = 34
         versionCode = 1
-        versionName = "0.3.0"
+        versionName = "0.4.0"
     }
 
     buildTypes {
@@ -38,7 +38,7 @@ dependencies {
     implementation("androidx.work:work-runtime-ktx:2.9.1")
     implementation("androidx.core:core-ktx:1.13.1")
 
-    // Lifecycle (for LifecycleService / LifecycleOwner)
+    // Lifecycle
     implementation("androidx.lifecycle:lifecycle-service:2.8.4")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.4")
 
@@ -53,6 +53,9 @@ dependencies {
     implementation("androidx.camera:camera-lifecycle:1.3.4")
     implementation("androidx.camera:camera-view:1.3.4")
 
-    // Needed by CameraX for ListenableFuture
+    // Guava (CameraX)
     implementation("com.google.guava:guava:31.0.1-android")
+
+    // WebRTC (real-time video + audio)
+    implementation("io.getstream:stream-webrtc-android:1.2.1")
 }
