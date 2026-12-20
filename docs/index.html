@@ -93,6 +93,7 @@
     query,
     where,
     onSnapshot,
+    getDocs as getDocsQ,
     doc as fireDoc,
     setDoc
   } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
@@ -112,7 +113,7 @@
   const db = getFirestore(app);
 
   let refreshTimer = null;
-  const activePcs = {}; // deviceId -> { pc, unsub }
+  const activePcs = {};
 
   window.signIn = async function () {
     const email = document.getElementById("email").value.trim();
@@ -138,22 +139,19 @@
 
   window.requestSession = async function (uid, deviceId, scope) {
     try {
+      await startWebRtc(uid, deviceId);
       await setDoc(fireDoc(db, "devices", uid, "requests", deviceId), {
         scope: scope,
         requestedAt: Date.now(),
         status: "pending"
       });
       alert("Request sent. Approve on phone if not permanent.");
-      if (scope === "CAMERA_LIVE" || scope === "MIC_LIVE") {
-        startWebRtc(uid, deviceId);
-      }
     } catch (e) {
       alert("Failed to send request: " + e.message);
     }
   };
 
   async function startWebRtc(uid, deviceId) {
-    // close any existing session for this device
     if (activePcs[deviceId]) {
       try { activePcs[deviceId].unsub?.(); } catch(_) {}
       try { activePcs[deviceId].pc?.close(); } catch(_) {}
@@ -176,6 +174,10 @@
       }
     };
 
+    // Add recvonly transceivers so Unified Plan accepts incoming tracks
+    pc.addTransceiver("video", { direction: "recvonly" });
+    pc.addTransceiver("audio", { direction: "recvonly" });
+
     const signalCol = collection(db, "devices", uid, "signals", deviceId, "msgs");
 
     pc.onicecandidate = (event) => {
@@ -191,22 +193,47 @@
       }
     };
 
-    const unsub = onSnapshot(query(signalCol, where("from", "==", "android")), async (snap) => {
-      snap.docChanges().forEach(async (change) => {
+    let offerHandled = false;
+    let answerSent = false;
+
+    async function handleOffer(sdp) {
+      if (offerHandled) return;
+      offerHandled = true;
+      try {
+        await pc.setRemoteDescription({ type: "offer", sdp });
+        const answer = await pc.createAnswer();
+        await pc.setLocalDescription(answer);
+        answerSent = true;
+        await addDoc(signalCol, {
+          from: "web",
+          type: "answer",
+          sdp: answer.sdp,
+          ts: Date.now()
+        });
+      } catch (e) {
+        console.error("handleOffer error:", e);
+        offerHandled = false;
+      }
+    }
+
+    // 1. Check for existing offer already in Firestore
+    try {
+      const existing = await getDocsQ(query(signalCol, where("from", "==", "android"), where("type", "==", "offer")));
+      existing.forEach(docSnap => {
+        const d = docSnap.data();
+        if (d.sdp) handleOffer(d.sdp);
+      });
+    } catch (_) {}
+
+    // 2. Listen for new offers and ICE candidates
+    const unsub = onSnapshot(query(signalCol, where("from", "==", "android")), (snap) => {
+      snap.docChanges().forEach((change) => {
         const d = change.doc.data();
-        if (d.type === "offer" && d.sdp && pc.signalingState === "stable") {
-          await pc.setRemoteDescription({ type: "offer", sdp: d.sdp });
-          const answer = await pc.createAnswer();
-          await pc.setLocalDescription(answer);
-          await addDoc(signalCol, {
-            from: "web",
-            type: "answer",
-            sdp: answer.sdp,
-            ts: Date.now()
-          });
-        } else if (d.type === "candidate" && d.candidate) {
+        if (d.type === "offer" && d.sdp) {
+          handleOffer(d.sdp);
+        } else if (d.type === "candidate" && d.candidate && answerSent) {
           try {
-            await pc.addIceCandidate({
+            pc.addIceCandidate({
               candidate: d.candidate,
               sdpMid: d.sdpMid,
               sdpMLineIndex: d.sdpMLineIndex
@@ -278,7 +305,7 @@
           <div class="row" style="margin-top:10px"><span class="label">Storage</span><span class="value">${(d.storageUsedGb ?? 0).toFixed(1)} GB / ${(d.storageTotalGb ?? 0).toFixed(1)} GB (${storPct}%)</span></div>
           <div class="bar-bg"><div class="bar-fill" style="width:${storPct}%"></div></div>
 
-          <video id="video_${devId}" autoplay playsinline controls></video>
+          <video id="video_${devId}" autoplay playsinline controls muted></video>
 
           <div class="btn-row">
             <button class="secondary" onclick="window.requestSession('${uid}','${devId}','CAMERA_LIVE')">Request Camera</button>
