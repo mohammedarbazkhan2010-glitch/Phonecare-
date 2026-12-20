@@ -93,7 +93,6 @@
     query,
     where,
     onSnapshot,
-    getDocs as getDocsQ,
     doc as fireDoc,
     setDoc
   } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
@@ -174,9 +173,7 @@
       }
     };
 
-    // Add recvonly transceivers so Unified Plan accepts incoming tracks
-    pc.addTransceiver("video", { direction: "recvonly" });
-    pc.addTransceiver("audio", { direction: "recvonly" });
+    // Do NOT add recvonly transceivers — let the phone's offer decide.
 
     const signalCol = collection(db, "devices", uid, "signals", deviceId, "msgs");
 
@@ -218,7 +215,7 @@
 
     // 1. Check for existing offer already in Firestore
     try {
-      const existing = await getDocsQ(query(signalCol, where("from", "==", "android"), where("type", "==", "offer")));
+      const existing = await getDocs(query(signalCol, where("from", "==", "android"), where("type", "==", "offer")));
       existing.forEach(docSnap => {
         const d = docSnap.data();
         if (d.sdp) handleOffer(d.sdp);
