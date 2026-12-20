@@ -37,7 +37,6 @@ class MediaSessionService : LifecycleService() {
         val remaining = endAt - System.currentTimeMillis()
         if (remaining <= 0) return stopAndExit()
 
-        // Always use BOTH camera + microphone foreground types
         val type = ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA or
                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
 
@@ -49,14 +48,20 @@ class MediaSessionService : LifecycleService() {
 
         val uid = FirebaseAuth.getInstance().currentUser?.uid
         if (uid != null) {
-            webRtcSession?.stop()
-            webRtcSession = WebRtcSession(
-                context = this,
-                uid = uid,
-                deviceId = deviceId,
-                isCamera = true, // always send both camera + mic
-                onEnded = { stopSession() }
-            ).also { it.start() }
+            try {
+                webRtcSession?.stop()
+                webRtcSession = WebRtcSession(
+                    context = this,
+                    uid = uid,
+                    deviceId = deviceId,
+                    isCamera = true,
+                    onEnded = { stopSession() }
+                ).also { it.start() }
+            } catch (e: Exception) {
+                ConsentStore(this).audit("WEBRTC START FAILED: ${e.message}")
+                stopSession()
+                return START_NOT_STICKY
+            }
         }
 
         ConsentStore(this).audit("MEDIA SESSION START ${scope.name} for $who")
@@ -65,7 +70,7 @@ class MediaSessionService : LifecycleService() {
     }
 
     private fun stopSession() {
-        webRtcSession?.stop()
+        try { webRtcSession?.stop() } catch (_: Exception) {}
         webRtcSession = null
         ConsentStore(this).audit("MEDIA SESSION END")
         stopForeground(STOP_FOREGROUND_REMOVE)
