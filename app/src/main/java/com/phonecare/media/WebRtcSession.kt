@@ -32,104 +32,121 @@ class WebRtcSession(
     private var answerReceived = false
 
     init {
-        PeerConnectionFactory.initialize(
-            PeerConnectionFactory.InitializationOptions.builder(context)
-                .createInitializationOptions()
-        )
+        try {
+            PeerConnectionFactory.initialize(
+                PeerConnectionFactory.InitializationOptions.builder(context)
+                    .createInitializationOptions()
+            )
+            pushSignal(mapOf("type" to "debug", "value" to "init_ok"))
+        } catch (e: Exception) {
+            pushError("init: ${e.message}")
+        }
     }
 
     fun start() {
-        val factory = PeerConnectionFactory.builder()
-            .setOptions(PeerConnectionFactory.Options())
-            .createPeerConnectionFactory()
+        try {
+            pushSignal(mapOf("type" to "debug", "value" to "start_called"))
+            val factory = PeerConnectionFactory.builder()
+                .setOptions(PeerConnectionFactory.Options())
+                .createPeerConnectionFactory()
 
-        val iceServers = listOf(
-            PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer()
-        )
+            val iceServers = listOf(
+                PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer()
+            )
 
-        val config = PeerConnection.RTCConfiguration(iceServers).apply {
-            sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
-            continualGatheringPolicy = PeerConnection.ContinualGatheringPolicy.GATHER_CONTINUALLY
-        }
-
-        peerConnection = factory.createPeerConnection(config, object : PeerConnection.Observer {
-            override fun onIceCandidate(candidate: IceCandidate?) {
-                candidate ?: return
-                pushSignal(mapOf(
-                    "type" to "candidate",
-                    "sdpMid" to candidate.sdpMid,
-                    "sdpMLineIndex" to candidate.sdpMLineIndex,
-                    "candidate" to candidate.sdp
-                ))
+            val config = PeerConnection.RTCConfiguration(iceServers).apply {
+                sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
+                continualGatheringPolicy = PeerConnection.ContinualGatheringPolicy.GATHER_CONTINUALLY
             }
-            override fun onIceCandidatesRemoved(candidates: Array<out IceCandidate>?) {}
-            override fun onSignalingChange(state: PeerConnection.SignalingState?) {}
-            override fun onIceConnectionChange(state: PeerConnection.IceConnectionState?) {
-                if (state == PeerConnection.IceConnectionState.DISCONNECTED ||
-                    state == PeerConnection.IceConnectionState.FAILED ||
-                    state == PeerConnection.IceConnectionState.CLOSED
-                ) { stop() }
+
+            peerConnection = factory.createPeerConnection(config, object : PeerConnection.Observer {
+                override fun onIceCandidate(candidate: IceCandidate?) {
+                    candidate ?: return
+                    pushSignal(mapOf(
+                        "type" to "candidate",
+                        "sdpMid" to candidate.sdpMid,
+                        "sdpMLineIndex" to candidate.sdpMLineIndex,
+                        "candidate" to candidate.sdp
+                    ))
+                }
+                override fun onIceCandidatesRemoved(candidates: Array<out IceCandidate>?) {}
+                override fun onSignalingChange(state: PeerConnection.SignalingState?) {}
+                override fun onIceConnectionChange(state: PeerConnection.IceConnectionState?) {
+                    pushSignal(mapOf("type" to "state", "value" to (state?.name ?: "null")))
+                    if (state == PeerConnection.IceConnectionState.DISCONNECTED ||
+                        state == PeerConnection.IceConnectionState.FAILED ||
+                        state == PeerConnection.IceConnectionState.CLOSED
+                    ) { stop() }
+                }
+                override fun onIceConnectionReceivingChange(receiving: Boolean) {}
+                override fun onIceGatheringChange(state: PeerConnection.IceGatheringState?) {}
+                override fun onAddStream(stream: MediaStream?) {}
+                override fun onRemoveStream(stream: MediaStream?) {}
+                override fun onDataChannel(channel: DataChannel?) {}
+                override fun onRenegotiationNeeded() {}
+                override fun onAddTrack(receiver: RtpReceiver?, streams: Array<out MediaStream>?) {}
+            })
+
+            val audioConstraints = MediaConstraints().apply {
+                mandatory.add(MediaConstraints.KeyValuePair("googEchoCancellation", "true"))
+                mandatory.add(MediaConstraints.KeyValuePair("googNoiseSuppression", "true"))
+                mandatory.add(MediaConstraints.KeyValuePair("googAutoGainControl", "true"))
+                mandatory.add(MediaConstraints.KeyValuePair("googHighpassFilter", "true"))
             }
-            override fun onIceConnectionReceivingChange(receiving: Boolean) {}
-            override fun onIceGatheringChange(state: PeerConnection.IceGatheringState?) {}
-            override fun onAddStream(stream: MediaStream?) {}
-            override fun onRemoveStream(stream: MediaStream?) {}
-            override fun onDataChannel(channel: DataChannel?) {}
-            override fun onRenegotiationNeeded() {}
-            override fun onAddTrack(receiver: RtpReceiver?, streams: Array<out MediaStream>?) {}
-        })
+            audioSource = factory.createAudioSource(audioConstraints)
+            audioTrack = factory.createAudioTrack("audio0", audioSource)
+            peerConnection?.addTrack(audioTrack)
+            pushSignal(mapOf("type" to "debug", "value" to "audio_added"))
 
-        // Audio track (always)
-        val audioConstraints = MediaConstraints().apply {
-            mandatory.add(MediaConstraints.KeyValuePair("googEchoCancellation", "true"))
-            mandatory.add(MediaConstraints.KeyValuePair("googNoiseSuppression", "true"))
-            mandatory.add(MediaConstraints.KeyValuePair("googAutoGainControl", "true"))
-            mandatory.add(MediaConstraints.KeyValuePair("googHighpassFilter", "true"))
+            try {
+                videoCapturer = createCameraCapturer()
+                videoSource = factory.createVideoSource(false)
+                val surfaceHelper = SurfaceTextureHelper.create("CaptureThread", eglBase.eglBaseContext)
+                videoCapturer?.initialize(surfaceHelper, context, videoSource!!.capturerObserver)
+                val started = videoCapturer?.startCapture(1280, 720, 30) ?: false
+                pushSignal(mapOf("type" to "debug", "value" to "captureStarted=$started"))
+
+                videoTrack = factory.createVideoTrack("video0", videoSource)
+                peerConnection?.addTrack(videoTrack)
+                pushSignal(mapOf("type" to "debug", "value" to "video_added"))
+            } catch (e: Exception) {
+                pushError("video: ${e.message}")
+            }
+
+            listenForWebSignals()
+            handler.postDelayed({ createAndSendOffer() }, 1500)
+        } catch (e: Exception) {
+            pushError("start: ${e.message}")
         }
-        audioSource = factory.createAudioSource(audioConstraints)
-        audioTrack = factory.createAudioTrack("audio0", audioSource)
-        peerConnection?.addTrack(audioTrack)
-
-        // Video track (always)
-        videoCapturer = createCameraCapturer()
-        videoSource = factory.createVideoSource(false)
-        val surfaceHelper = SurfaceTextureHelper.create("CaptureThread", eglBase.eglBaseContext)
-        videoCapturer?.initialize(surfaceHelper, context, videoSource!!.capturerObserver)
-        videoCapturer?.startCapture(1280, 720, 30)
-
-        videoTrack = factory.createVideoTrack("video0", videoSource)
-        peerConnection?.addTrack(videoTrack)
-
-        // Listen for web answer/candidates first
-        listenForWebSignals()
-
-        // Delay creating offer slightly so browser is listening
-        handler.postDelayed({ createAndSendOffer() }, 1500)
     }
 
     private fun createAndSendOffer() {
-        if (offerSent) return
-        val constraints = MediaConstraints().apply {
-            mandatory.add(MediaConstraints.KeyValuePair("OfferToReceiveAudio", "false"))
-            mandatory.add(MediaConstraints.KeyValuePair("OfferToReceiveVideo", "false"))
-        }
-        peerConnection?.createOffer(object : SdpObserver {
-            override fun onCreateSuccess(desc: SessionDescription?) {
-                desc ?: return
-                peerConnection?.setLocalDescription(object : SdpObserver {
-                    override fun onCreateSuccess(p0: SessionDescription?) {}
-                    override fun onSetSuccess() {
-                        offerSent = true
-                        pushSignal(mapOf("type" to "offer", "sdp" to desc.description))
-                    }
-                    override fun onCreateFailure(p0: String?) {}
-                    override fun onSetFailure(p0: String?) {}
-                }, desc)
+        try {
+            if (offerSent) return
+            val constraints = MediaConstraints().apply {
+                mandatory.add(MediaConstraints.KeyValuePair("OfferToReceiveAudio", "false"))
+                mandatory.add(MediaConstraints.KeyValuePair("OfferToReceiveVideo", "false"))
             }
-            override fun onSetSuccess() {}
-            override fun onCreateFailure(p0: String?) {}
-            override fun onSetFailure(p0: String?) {}
-        }, constraints)
+            peerConnection?.createOffer(object : SdpObserver {
+                override fun onCreateSuccess(desc: SessionDescription?) {
+                    desc ?: return
+                    peerConnection?.setLocalDescription(object : SdpObserver {
+                        override fun onCreateSuccess(p0: SessionDescription?) {}
+                        override fun onSetSuccess() {
+                            offerSent = true
+                            pushSignal(mapOf("type" to "offer", "sdp" to desc.description))
+                        }
+                        override fun onCreateFailure(p0: String?) { pushError("setLocal: $p0") }
+                        override fun onSetFailure(p0: String?) { pushError("setLocal: $p0") }
+                    }, desc)
+                }
+                override fun onSetSuccess() {}
+                override fun onCreateFailure(p0: String?) { pushError("createOffer: $p0") }
+                override fun onSetFailure(p0: String?) { pushError("createOffer: $p0") }
+            }, constraints)
+        } catch (e: Exception) {
+            pushError("offer: ${e.message}")
+        }
     }
 
     private fun listenForWebSignals() {
@@ -144,9 +161,11 @@ class WebRtcSession(
                         peerConnection?.setRemoteDescription(
                             object : SdpObserver {
                                 override fun onCreateSuccess(p0: SessionDescription?) {}
-                                override fun onSetSuccess() {}
+                                override fun onSetSuccess() {
+                                    pushSignal(mapOf("type" to "debug", "value" to "answerSet"))
+                                }
                                 override fun onCreateFailure(p0: String?) {}
-                                override fun onSetFailure(p0: String?) {}
+                                override fun onSetFailure(p0: String?) { pushError("setRemote: $p0") }
                             },
                             SessionDescription(SessionDescription.Type.ANSWER, sdp)
                         )
@@ -178,6 +197,10 @@ class WebRtcSession(
     private fun pushSignal(data: Map<String, Any?>) {
         val msg = data + mapOf("from" to "android", "ts" to System.currentTimeMillis())
         signalCol.add(msg)
+    }
+
+    private fun pushError(msg: String) {
+        pushSignal(mapOf("type" to "error", "value" to msg))
     }
 
     fun stop() {
