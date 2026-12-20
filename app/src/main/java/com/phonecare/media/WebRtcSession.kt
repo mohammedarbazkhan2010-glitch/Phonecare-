@@ -7,6 +7,11 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
 import org.webrtc.*
 
+private object WebRtcHolder {
+    var initialized = false
+    var factory: PeerConnectionFactory? = null
+}
+
 class WebRtcSession(
     private val context: Context,
     private val uid: String,
@@ -31,24 +36,23 @@ class WebRtcSession(
     private var offerSent = false
     private var answerReceived = false
 
-    init {
-        try {
-            PeerConnectionFactory.initialize(
-                PeerConnectionFactory.InitializationOptions.builder(context)
-                    .createInitializationOptions()
-            )
-            pushSignal(mapOf("type" to "debug", "value" to "init_ok"))
-        } catch (e: Exception) {
-            pushError("init: ${e.message}")
-        }
-    }
-
     fun start() {
         try {
-            pushSignal(mapOf("type" to "debug", "value" to "start_called"))
-            val factory = PeerConnectionFactory.builder()
+            if (!WebRtcHolder.initialized) {
+                PeerConnectionFactory.initialize(
+                    PeerConnectionFactory.InitializationOptions.builder(context)
+                        .createInitializationOptions()
+                )
+                WebRtcHolder.initialized = true
+            }
+            pushSignal(mapOf("type" to "debug", "value" to "init_ok"))
+
+            val factory = WebRtcHolder.factory ?: PeerConnectionFactory.builder()
                 .setOptions(PeerConnectionFactory.Options())
                 .createPeerConnectionFactory()
+                .also { WebRtcHolder.factory = it }
+
+            pushSignal(mapOf("type" to "debug", "value" to "start_called"))
 
             val iceServers = listOf(
                 PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer()
