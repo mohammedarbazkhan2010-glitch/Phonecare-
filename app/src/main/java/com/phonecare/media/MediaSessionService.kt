@@ -68,8 +68,6 @@ class MediaSessionService : LifecycleService() {
     private fun stopSession() {
         webRtcSession?.stop()
         webRtcSession = null
-        MediaSessionManager.stopMic()
-        MediaSessionManager.stopCamera()
         ConsentStore(this).audit("MEDIA SESSION END")
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
