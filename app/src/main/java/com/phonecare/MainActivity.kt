@@ -127,7 +127,8 @@ class MainActivity : ComponentActivity() {
                         val sc = if (req == "CAMERA_LIVE") Scope.CAMERA_LIVE else Scope.MIC_LIVE
                         MediaSessionService.start(
                             this@MainActivity, sc, endAt,
-                            currentUser.email ?: "owner"
+                            currentUser.email ?: "owner",
+                            deviceId
                         )
                         FirebaseFirestore.getInstance()
                             .collection("devices").document(currentUser.uid)
@@ -324,7 +325,8 @@ class MainActivity : ComponentActivity() {
                                             }
                                             MediaSessionService.start(
                                                 this@MainActivity, sc, endAt,
-                                                currentUser?.email ?: "owner"
+                                                currentUser?.email ?: "owner",
+                                                deviceId
                                             )
                                             pendingRequest = null
                                         },
