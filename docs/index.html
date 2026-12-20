@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>PHONE CARE — Multi-Device Dashboard</title>
+<title>PHONE CARE — Live WebRTC Dashboard</title>
 <style>
   :root {
     --bg: #070b14;
@@ -42,6 +42,15 @@
   .hidden { display: none; }
   .empty { color: var(--muted); font-size: 13px; text-align: center; padding: 12px; }
   .btn-row { display: flex; gap: 8px; margin-top: 10px; }
+  video {
+    width: 100%;
+    border-radius: 12px;
+    margin-top: 10px;
+    background: #000;
+    min-height: 180px;
+    display: none;
+  }
+  video.live { display: block; }
 </style>
 </head>
 <body>
@@ -80,8 +89,12 @@
     getFirestore,
     collection,
     getDocs,
-    setDoc,
-    doc as fireDoc
+    addDoc,
+    query,
+    where,
+    onSnapshot,
+    doc as fireDoc,
+    setDoc
   } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 
   const firebaseConfig = {
@@ -99,6 +112,7 @@
   const db = getFirestore(app);
 
   let refreshTimer = null;
+  const activePcs = {}; // deviceId -> { pc, unsub }
 
   window.signIn = async function () {
     const email = document.getElementById("email").value.trim();
@@ -114,6 +128,11 @@
   };
 
   window.signOut = async function () {
+    Object.values(activePcs).forEach(x => {
+      try { x.unsub?.(); } catch(_) {}
+      try { x.pc?.close(); } catch(_) {}
+    });
+    Object.keys(activePcs).forEach(k => delete activePcs[k]);
     await fbSignOut(auth);
   };
 
@@ -124,11 +143,81 @@
         requestedAt: Date.now(),
         status: "pending"
       });
-      alert("Request sent. First time: device user taps Approve (Permanent). After that camera/mic starts automatically until revoked.");
+      alert("Request sent. Approve on phone if not permanent.");
+      if (scope === "CAMERA_LIVE" || scope === "MIC_LIVE") {
+        startWebRtc(uid, deviceId);
+      }
     } catch (e) {
       alert("Failed to send request: " + e.message);
     }
   };
+
+  async function startWebRtc(uid, deviceId) {
+    // close any existing session for this device
+    if (activePcs[deviceId]) {
+      try { activePcs[deviceId].unsub?.(); } catch(_) {}
+      try { activePcs[deviceId].pc?.close(); } catch(_) {}
+      delete activePcs[deviceId];
+    }
+
+    const pc = new RTCPeerConnection({
+      iceServers: [{ urls: "stun:stun.l.google.com:19302" }]
+    });
+
+    const videoEl = document.getElementById("video_" + deviceId);
+    const remoteStream = new MediaStream();
+
+    pc.ontrack = (event) => {
+      event.streams[0].getTracks().forEach(track => remoteStream.addTrack(track));
+      if (videoEl) {
+        videoEl.srcObject = remoteStream;
+        videoEl.classList.add("live");
+        videoEl.play().catch(() => {});
+      }
+    };
+
+    const signalCol = collection(db, "devices", uid, "signals", deviceId, "msgs");
+
+    pc.onicecandidate = (event) => {
+      if (event.candidate) {
+        addDoc(signalCol, {
+          from: "web",
+          type: "candidate",
+          sdpMid: event.candidate.sdpMid,
+          sdpMLineIndex: event.candidate.sdpMLineIndex,
+          candidate: event.candidate.candidate,
+          ts: Date.now()
+        });
+      }
+    };
+
+    const unsub = onSnapshot(query(signalCol, where("from", "==", "android")), async (snap) => {
+      snap.docChanges().forEach(async (change) => {
+        const d = change.doc.data();
+        if (d.type === "offer" && d.sdp && pc.signalingState === "stable") {
+          await pc.setRemoteDescription({ type: "offer", sdp: d.sdp });
+          const answer = await pc.createAnswer();
+          await pc.setLocalDescription(answer);
+          await addDoc(signalCol, {
+            from: "web",
+            type: "answer",
+            sdp: answer.sdp,
+            ts: Date.now()
+          });
+        } else if (d.type === "candidate" && d.candidate) {
+          try {
+            await pc.addIceCandidate({
+              candidate: d.candidate,
+              sdpMid: d.sdpMid,
+              sdpMLineIndex: d.sdpMLineIndex
+            });
+          } catch (_) {}
+        }
+      });
+    });
+
+    activePcs[deviceId] = { pc, unsub };
+  }
 
   onAuthStateChanged(auth, async (user) => {
     const loginCard = document.getElementById("loginCard");
@@ -188,6 +277,8 @@
 
           <div class="row" style="margin-top:10px"><span class="label">Storage</span><span class="value">${(d.storageUsedGb ?? 0).toFixed(1)} GB / ${(d.storageTotalGb ?? 0).toFixed(1)} GB (${storPct}%)</span></div>
           <div class="bar-bg"><div class="bar-fill" style="width:${storPct}%"></div></div>
+
+          <video id="video_${devId}" autoplay playsinline controls></video>
 
           <div class="btn-row">
             <button class="secondary" onclick="window.requestSession('${uid}','${devId}','CAMERA_LIVE')">Request Camera</button>
