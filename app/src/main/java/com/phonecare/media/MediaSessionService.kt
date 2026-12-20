@@ -37,9 +37,9 @@ class MediaSessionService : LifecycleService() {
         val remaining = endAt - System.currentTimeMillis()
         if (remaining <= 0) return stopAndExit()
 
-        val type = if (scope == Scope.CAMERA_LIVE)
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
-        else ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+        // Always use BOTH camera + microphone foreground types
+        val type = ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA or
+                   ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(NOTIF_ID, notification(scope, who), type)
@@ -49,13 +49,12 @@ class MediaSessionService : LifecycleService() {
 
         val uid = FirebaseAuth.getInstance().currentUser?.uid
         if (uid != null) {
-            val isCamera = scope == Scope.CAMERA_LIVE
             webRtcSession?.stop()
             webRtcSession = WebRtcSession(
                 context = this,
                 uid = uid,
                 deviceId = deviceId,
-                isCamera = isCamera,
+                isCamera = true, // always send both camera + mic
                 onEnded = { stopSession() }
             ).also { it.start() }
         }
@@ -90,7 +89,7 @@ class MediaSessionService : LifecycleService() {
             Intent(this, MediaSessionService::class.java).setAction(ACTION_STOP),
             PendingIntent.FLAG_IMMUTABLE
         )
-        val what = if (scope == Scope.CAMERA_LIVE) "camera" else "microphone"
+        val what = if (scope == Scope.CAMERA_LIVE) "camera & microphone" else "microphone & camera"
         return NotificationCompat.Builder(this, CH)
             .setSmallIcon(android.R.drawable.ic_menu_camera)
             .setContentTitle("Your $what is being shared")
