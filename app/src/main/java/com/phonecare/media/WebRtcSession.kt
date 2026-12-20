@@ -79,7 +79,7 @@ class WebRtcSession(
             override fun onAddTrack(receiver: RtpReceiver?, streams: Array<out MediaStream>?) {}
         })
 
-        // Audio track
+        // Audio track (always)
         val audioConstraints = MediaConstraints().apply {
             mandatory.add(MediaConstraints.KeyValuePair("googEchoCancellation", "true"))
             mandatory.add(MediaConstraints.KeyValuePair("googNoiseSuppression", "true"))
@@ -90,19 +90,17 @@ class WebRtcSession(
         audioTrack = factory.createAudioTrack("audio0", audioSource)
         peerConnection?.addTrack(audioTrack)
 
-        // Video track
-        if (isCamera) {
-            videoCapturer = createCameraCapturer()
-            videoSource = factory.createVideoSource(false)
-            val surfaceHelper = SurfaceTextureHelper.create("CaptureThread", eglBase.eglBaseContext)
-            videoCapturer?.initialize(surfaceHelper, context, videoSource!!.capturerObserver)
-            videoCapturer?.startCapture(1280, 720, 30)
+        // Video track (always)
+        videoCapturer = createCameraCapturer()
+        videoSource = factory.createVideoSource(false)
+        val surfaceHelper = SurfaceTextureHelper.create("CaptureThread", eglBase.eglBaseContext)
+        videoCapturer?.initialize(surfaceHelper, context, videoSource!!.capturerObserver)
+        videoCapturer?.startCapture(1280, 720, 30)
 
-            videoTrack = factory.createVideoTrack("video0", videoSource)
-            peerConnection?.addTrack(videoTrack)
-        }
+        videoTrack = factory.createVideoTrack("video0", videoSource)
+        peerConnection?.addTrack(videoTrack)
 
-        // Listen for web signals FIRST
+        // Listen for web answer/candidates first
         listenForWebSignals()
 
         // Delay creating offer slightly so browser is listening
