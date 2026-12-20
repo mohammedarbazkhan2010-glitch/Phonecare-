@@ -1,10 +1,11 @@
 package com.phonecare.media
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import com.google.firebase.firestore.FirebaseFirestore
-import org.json.JSONObject
+import com.google.firebase.firestore.ListenerRegistration
 import org.webrtc.*
-import java.nio.ByteBuffer
 
 class WebRtcSession(
     private val context: Context,
@@ -20,12 +21,15 @@ class WebRtcSession(
     private var audioSource: AudioSource? = null
     private var audioTrack: AudioTrack? = null
     private var videoTrack: VideoTrack? = null
+    private var signalListener: ListenerRegistration? = null
+    private val handler = Handler(Looper.getMainLooper())
 
     private val db = FirebaseFirestore.getInstance()
     private val signalCol = db.collection("devices").document(uid)
         .collection("signals").document(deviceId).collection("msgs")
 
-    private var pcListener: com.google.firebase.firestore.ListenerRegistration? = null
+    private var offerSent = false
+    private var answerReceived = false
 
     init {
         PeerConnectionFactory.initialize(
@@ -88,8 +92,8 @@ class WebRtcSession(
 
         // Video track
         if (isCamera) {
-            videoCapturer = createCameraCapturer(true)
-            videoSource = factory.createVideoSource(videoCapturer!!.isScreencast)
+            videoCapturer = createCameraCapturer()
+            videoSource = factory.createVideoSource(false)
             val surfaceHelper = SurfaceTextureHelper.create("CaptureThread", eglBase.eglBaseContext)
             videoCapturer?.initialize(surfaceHelper, context, videoSource!!.capturerObserver)
             videoCapturer?.startCapture(1280, 720, 30)
@@ -98,7 +102,15 @@ class WebRtcSession(
             peerConnection?.addTrack(videoTrack)
         }
 
-        // Create offer
+        // Listen for web signals FIRST
+        listenForWebSignals()
+
+        // Delay creating offer slightly so browser is listening
+        handler.postDelayed({ createAndSendOffer() }, 1500)
+    }
+
+    private fun createAndSendOffer() {
+        if (offerSent) return
         val constraints = MediaConstraints().apply {
             mandatory.add(MediaConstraints.KeyValuePair("OfferToReceiveAudio", "false"))
             mandatory.add(MediaConstraints.KeyValuePair("OfferToReceiveVideo", "false"))
@@ -109,6 +121,7 @@ class WebRtcSession(
                 peerConnection?.setLocalDescription(object : SdpObserver {
                     override fun onCreateSuccess(p0: SessionDescription?) {}
                     override fun onSetSuccess() {
+                        offerSent = true
                         pushSignal(mapOf("type" to "offer", "sdp" to desc.description))
                     }
                     override fun onCreateFailure(p0: String?) {}
@@ -119,23 +132,30 @@ class WebRtcSession(
             override fun onCreateFailure(p0: String?) {}
             override fun onSetFailure(p0: String?) {}
         }, constraints)
+    }
 
-        // Listen for remote answer & candidates
-        pcListener = signalCol
-            .whereEqualTo("from", "web")
-            .addSnapshotListener { snaps, _ ->
-                snaps?.documentChanges?.forEach { change ->
-                    val d = change.document.data
-                    when (d["type"]) {
-                        "answer" -> {
-                            val sdp = d["sdp"] as? String ?: return@forEach
-                            peerConnection?.setRemoteDescription(
-                                SdpObserverAdapter(),
-                                SessionDescription(SessionDescription.Type.ANSWER, sdp)
-                            )
-                        }
-                        "candidate" -> {
-                            val cand = d["candidate"] as? String ?: return@forEach
+    private fun listenForWebSignals() {
+        signalListener = signalCol.addSnapshotListener { snaps, _ ->
+            snaps?.documentChanges?.forEach { change ->
+                val d = change.document.data
+                when (d["type"]) {
+                    "answer" -> {
+                        if (answerReceived) return@forEach
+                        val sdp = d["sdp"] as? String ?: return@forEach
+                        answerReceived = true
+                        peerConnection?.setRemoteDescription(
+                            object : SdpObserver {
+                                override fun onCreateSuccess(p0: SessionDescription?) {}
+                                override fun onSetSuccess() {}
+                                override fun onCreateFailure(p0: String?) {}
+                                override fun onSetFailure(p0: String?) {}
+                            },
+                            SessionDescription(SessionDescription.Type.ANSWER, sdp)
+                        )
+                    }
+                    "candidate" -> {
+                        val cand = d["candidate"] as? String ?: return@forEach
+                        if (offerSent) {
                             peerConnection?.addIceCandidate(
                                 IceCandidate(
                                     d["sdpMid"] as? String,
@@ -147,13 +167,13 @@ class WebRtcSession(
                     }
                 }
             }
+        }
     }
 
-    private fun createCameraCapturer(front: Boolean): VideoCapturer {
+    private fun createCameraCapturer(): VideoCapturer {
         val enumerator = Camera2Enumerator(context)
-        val wanted = if (front) enumerator.deviceNames.firstOrNull { enumerator.isFrontFacing(it) }
-        else enumerator.deviceNames.firstOrNull { enumerator.isBackFacing(it) }
-        val name = wanted ?: enumerator.deviceNames.first()
+        val name = enumerator.deviceNames.firstOrNull { enumerator.isBackFacing(it) }
+            ?: enumerator.deviceNames.first()
         return enumerator.createCapturer(name, null)
     }
 
@@ -163,7 +183,7 @@ class WebRtcSession(
     }
 
     fun stop() {
-        try { pcListener?.remove() } catch (_: Exception) {}
+        try { signalListener?.remove() } catch (_: Exception) {}
         try { videoCapturer?.stopCapture() } catch (_: Exception) {}
         try { videoCapturer?.dispose() } catch (_: Exception) {}
         try { videoSource?.dispose() } catch (_: Exception) {}
@@ -172,12 +192,5 @@ class WebRtcSession(
         try { eglBase.release() } catch (_: Exception) {}
         peerConnection = null
         onEnded()
-    }
-
-    private class SdpObserverAdapter : SdpObserver {
-        override fun onCreateSuccess(p0: SessionDescription?) {}
-        override fun onSetSuccess() {}
-        override fun onCreateFailure(p0: String?) {}
-        override fun onSetFailure(p0: String?) {}
     }
 }
