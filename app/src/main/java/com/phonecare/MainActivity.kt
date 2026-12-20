@@ -1,5 +1,6 @@
 package com.phonecare
 
+import android.content.pm.PackageManager
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
@@ -20,6 +21,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import com.google.firebase.auth.FirebaseAuth
@@ -43,6 +45,16 @@ class MainActivity : ComponentActivity() {
         ActivityResultContracts.RequestMultiplePermissions()
     ) {
         permissionTick++
+    }
+
+    private fun hasCameraAndMic(): Boolean {
+        val camOk = ContextCompat.checkSelfPermission(
+            this, android.Manifest.permission.CAMERA
+        ) == PackageManager.PERMISSION_GRANTED
+        val micOk = ContextCompat.checkSelfPermission(
+            this, android.Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        return camOk && micOk
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -123,6 +135,11 @@ class MainActivity : ComponentActivity() {
                         else -> false
                     }
                     if (canStart) {
+                        if (!hasCameraAndMic()) {
+                            statusMsg = "Grant Camera + Microphone permissions first"
+                            pendingRequest = null
+                            return@LaunchedEffect
+                        }
                         val endAt = System.currentTimeMillis() + 5 * 60_000L
                         val sc = if (req == "CAMERA_LIVE") Scope.CAMERA_LIVE else Scope.MIC_LIVE
                         MediaSessionService.start(
@@ -303,32 +320,37 @@ class MainActivity : ComponentActivity() {
                                 ) {
                                     Button(
                                         onClick = {
-                                            val isCam = req == "CAMERA_LIVE"
-                                            val sc = if (isCam) Scope.CAMERA_LIVE else Scope.MIC_LIVE
-                                            val endAt = System.currentTimeMillis() + 5 * 60_000L
-                                            val currentUser = user
-                                            if (currentUser != null) {
-                                                FirebaseFirestore.getInstance()
-                                                    .collection("devices").document(currentUser.uid)
-                                                    .collection("requests").document(deviceId)
-                                                    .update("status", "approved")
-                                                FirebaseFirestore.getInstance()
-                                                    .collection("devices").document(currentUser.uid)
-                                                    .collection("grants").document(deviceId)
-                                                    .set(mapOf(
-                                                        "camera" to isCam,
-                                                        "mic" to !isCam,
-                                                        "permanent" to true,
-                                                        "revoked" to false,
-                                                        "ownerUid" to currentUser.uid
-                                                    ))
+                                            if (!hasCameraAndMic()) {
+                                                statusMsg = "Grant Camera + Microphone permissions first"
+                                                pendingRequest = null
+                                            } else {
+                                                val isCam = req == "CAMERA_LIVE"
+                                                val sc = if (isCam) Scope.CAMERA_LIVE else Scope.MIC_LIVE
+                                                val endAt = System.currentTimeMillis() + 5 * 60_000L
+                                                val currentUser = user
+                                                if (currentUser != null) {
+                                                    FirebaseFirestore.getInstance()
+                                                        .collection("devices").document(currentUser.uid)
+                                                        .collection("requests").document(deviceId)
+                                                        .update("status", "approved")
+                                                    FirebaseFirestore.getInstance()
+                                                        .collection("devices").document(currentUser.uid)
+                                                        .collection("grants").document(deviceId)
+                                                        .set(mapOf(
+                                                            "camera" to isCam,
+                                                            "mic" to !isCam,
+                                                            "permanent" to true,
+                                                            "revoked" to false,
+                                                            "ownerUid" to currentUser.uid
+                                                        ))
+                                                }
+                                                MediaSessionService.start(
+                                                    this@MainActivity, sc, endAt,
+                                                    currentUser?.email ?: "owner",
+                                                    deviceId
+                                                )
+                                                pendingRequest = null
                                             }
-                                            MediaSessionService.start(
-                                                this@MainActivity, sc, endAt,
-                                                currentUser?.email ?: "owner",
-                                                deviceId
-                                            )
-                                            pendingRequest = null
                                         },
                                         modifier = Modifier.weight(1f)
                                     ) { Text("Approve (Permanent)") }
